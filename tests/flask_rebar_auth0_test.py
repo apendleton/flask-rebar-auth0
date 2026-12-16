@@ -1,7 +1,7 @@
 from typing import Dict, Any, List
 import json
 from os.path import join, dirname
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -65,8 +65,8 @@ def authenticator(
 
 
 def mock_valid_time(mocker: MockFixture):
-    datetime_mock = mocker.patch("jose.jwt.datetime")
-    datetime_mock.utcnow = Mock(return_value=datetime(2019, 1, 1))
+    datetime_mock = mocker.patch("jwt.api_jwt.datetime")
+    datetime_mock.now = Mock(return_value=datetime(2019, 3, 29, 12, tzinfo=timezone.utc))
 
 
 # Scopes tests
@@ -225,8 +225,8 @@ def test_expired_token(
     access_token: str,
     sign_key: Dict[str, Any],
 ):
-    datetime_mock = mocker.patch("jose.jwt.datetime")
-    datetime_mock.utcnow = Mock(return_value=datetime(2050, 1, 1))
+    datetime_mock = mocker.patch("jwt.api_jwt.datetime")
+    datetime_mock.now = Mock(return_value=datetime(2050, 1, 1, tzinfo=timezone.utc))
     authenticator.audience = "SomeRandomAudience"
     with pytest.raises(Exception, match=r"Token is expired"):
         authenticator._get_payload(access_token, sign_key)
@@ -252,6 +252,20 @@ def test_invalid_audience(
     mock_valid_time(mocker)
     authenticator.audience = "SomeRandomAudience"
     with pytest.raises(Exception, match=r"Invalid claims"):
+        authenticator._get_payload(access_token, sign_key)
+
+
+def test_invalid_issuer(mocker, authenticator, access_token, sign_key):
+    mock_valid_time(mocker)
+    authenticator.issuer = "https://wrong.example/"
+    with pytest.raises(Exception, match=r"Invalid claims"):
+        authenticator._get_payload(access_token, sign_key)
+
+
+def test_disallowed_algorithm(mocker, authenticator, access_token, sign_key):
+    mock_valid_time(mocker)
+    authenticator.algorithms = ["HS256"]
+    with pytest.raises(Exception, match=r"Invalid signature"):
         authenticator._get_payload(access_token, sign_key)
 
 
@@ -339,10 +353,23 @@ def test_testing_accepts_expired_token(
     sign_key: Dict[str, Any],
 ):
     authenticator.testing = True
-    datetime_mock = mocker.patch("jose.jwt.datetime")
-    datetime_mock.utcnow = Mock(return_value=datetime(2050, 1, 1))
+    datetime_mock = mocker.patch("jwt.api_jwt.datetime")
+    datetime_mock.now = Mock(return_value=datetime(2050, 1, 1, tzinfo=timezone.utc))
     payload = authenticator._get_payload(access_token, sign_key)
     assert payload is not None
+
+
+def test_testing_rejects_invalid_signature(authenticator, tokens, sign_key):
+    authenticator.testing = True
+    with pytest.raises(Exception, match=r"Invalid signature"):
+        authenticator._get_payload(tokens["invalidSignature"], sign_key)
+
+
+def test_testing_rejects_invalid_issuer(authenticator, access_token, sign_key):
+    authenticator.testing = True
+    authenticator.issuer = "https://wrong.example/"
+    with pytest.raises(Exception, match=r"Invalid claims"):
+        authenticator._get_payload(access_token, sign_key)
 
 
 def test_testing_add_key(

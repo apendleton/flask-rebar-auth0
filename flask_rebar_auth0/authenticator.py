@@ -2,8 +2,7 @@ from typing import Callable, Any, List, Dict, Union
 import logging
 
 import requests
-
-from jose import jwt
+import jwt
 
 from flask import request, g
 from flask import Flask
@@ -133,7 +132,7 @@ class Auth0Authenticator(Authenticator):
             options = {"verify_exp": False} if self.testing else {}
             return jwt.decode(
                 token,
-                key,
+                jwt.PyJWK.from_dict(key),
                 algorithms=self.algorithms,
                 audience=self.audience,
                 issuer=self.issuer,
@@ -141,9 +140,15 @@ class Auth0Authenticator(Authenticator):
             )
         except jwt.ExpiredSignatureError:
             raise Exception("Token is expired")
-        except jwt.JWTClaimsError:
+        except (
+            jwt.InvalidAudienceError,
+            jwt.InvalidIssuerError,
+            jwt.InvalidIssuedAtError,
+            jwt.ImmatureSignatureError,
+            jwt.MissingRequiredClaimError,
+        ):
             raise Exception("Invalid claims")
-        except jwt.JWTError:
+        except jwt.PyJWTError:
             raise Exception("Invalid signature")
 
     def _get_token(self) -> str:
@@ -190,7 +195,7 @@ class Auth0Authenticator(Authenticator):
 
     @staticmethod
     def _get_kid(token: str) -> str:
-        headers = jwt.get_unverified_headers(token)
+        headers = jwt.get_unverified_header(token)
         kid = headers.get("kid", None)
 
         if kid is None:
